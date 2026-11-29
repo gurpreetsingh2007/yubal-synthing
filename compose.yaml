@@ -33,6 +33,19 @@ services:
     image: yubal:custom
     container_name: yubal
     restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        apt-get update
+        apt-get install -y --no-install-recommends git
+        pip --python /app/.venv/bin/python install --upgrade --pre --no-cache-dir --no-deps yt-dlp
+        pip --python /app/.venv/bin/python install --upgrade --no-cache-dir --no-deps \
+          'ytmusicapi @ git+https://github.com/gurpreetsingh2007/ytmusicapi.git@codex/non-json-youtube-response'
+        apt-get purge -y git
+        apt-get autoremove -y
+        rm -rf /var/lib/apt/lists/*
+        exec /entrypoint.sh python -m yubal_api
     environment:
       PUID: "1000"
       PGID: "1000"
@@ -52,7 +65,7 @@ services:
       - ./yubalConfig:/app/config
     healthcheck:
       test:
-        [
+        [ 
           CMD-SHELL,
           'python -c "import urllib.request; urllib.request.urlopen(\"http://localhost:8000/\")" || exit 1',
         ]
