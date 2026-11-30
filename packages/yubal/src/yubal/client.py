@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from collections import OrderedDict
 from collections.abc import Mapping
 from pathlib import Path
@@ -156,7 +157,18 @@ class YTMusicClient:
 
         logger.debug("Fetching playlist: %s", playlist_id)
         try:
-            data = self._ytm.get_playlist(playlist_id, limit=None)
+            try:
+                data = self._ytm.get_playlist(playlist_id, limit=None)
+            except json.JSONDecodeError:
+                # YouTube Music occasionally returns an empty response body.
+                # Retry this read-only request once before treating it as a
+                # persistent upstream failure.
+                logger.warning(
+                    "Invalid playlist response for %s; retrying once",
+                    playlist_id,
+                )
+                time.sleep(1)
+                data = self._ytm.get_playlist(playlist_id, limit=None)
         except (YTMusicServerError, YTMusicUserError) as e:
             error_msg = str(e)
             logger.warning("YTMusic API error for playlist %s: %s", playlist_id, e)
