@@ -37,14 +37,10 @@ services:
     command:
       - |
         set -eu
-        apt-get update
-        apt-get install -y --no-install-recommends git
-        pip --python /app/.venv/bin/python install --upgrade --pre --no-cache-dir --no-deps yt-dlp
-        pip --python /app/.venv/bin/python install --upgrade --no-cache-dir --no-deps \
-          'ytmusicapi @ git+https://github.com/sigma67/ytmusicapi.git@dep/update-pdm-lock'
-        apt-get purge -y git
-        apt-get autoremove -y
-        rm -rf /var/lib/apt/lists/*
+        pip --python /app/.venv/bin/python install --upgrade --pre --no-cache-dir --no-deps --disable-pip-version-check yt-dlp \
+          || echo "WARNING: yt-dlp nightly update failed; starting with the installed version."
+        pip --python /app/.venv/bin/python install --upgrade --no-cache-dir --no-deps --disable-pip-version-check ytmusicapi \
+          || echo "WARNING: ytmusicapi update failed; starting with the installed version."
         exec /entrypoint.sh python -m yubal_api
     environment:
       PUID: "1000"
