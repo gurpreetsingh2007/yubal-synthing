@@ -26,9 +26,11 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages/ ./packages/
 RUN uv sync --package yubal-api --no-dev --frozen --no-cache --no-editable
+RUN uv pip install --python /app/.venv/bin/python --upgrade --no-deps --prerelease allow yt-dlp \
+    && uv pip install --python /app/.venv/bin/python --upgrade --no-deps ytmusicapi
 
 # Final runtime image
-FROM python:3.15-slim-bookworm
+FROM python:3.12-slim-bookworm
 
 ARG TARGETARCH
 ARG RSGAIN_VERSION=3.6

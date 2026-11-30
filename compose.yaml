@@ -33,15 +33,6 @@ services:
     image: yubal:custom
     container_name: yubal
     restart: unless-stopped
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -eu
-        pip --python /app/.venv/bin/python install --upgrade --pre --no-cache-dir --no-deps --disable-pip-version-check yt-dlp \
-          || echo "WARNING: yt-dlp nightly update failed; starting with the installed version."
-        pip --python /app/.venv/bin/python install --upgrade --no-cache-dir --no-deps --disable-pip-version-check ytmusicapi \
-          || echo "WARNING: ytmusicapi update failed; starting with the installed version."
-        exec /entrypoint.sh python -m yubal_api
     environment:
       PUID: "1000"
       PGID: "1000"
