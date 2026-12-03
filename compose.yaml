@@ -6,6 +6,8 @@ services:
     image: lscr.io/linuxserver/syncthing:latest
     container_name: syncthing
     restart: unless-stopped
+    expose:
+      - 8384
     environment:
       PUID: "1000"
       PGID: "1000"
@@ -33,6 +35,8 @@ services:
     image: yubal:custom
     container_name: yubal
     restart: unless-stopped
+    expose:
+      - 8000
     environment:
       PUID: "1000"
       PGID: "1000"
@@ -52,7 +56,7 @@ services:
       - ./yubalConfig:/app/config
     healthcheck:
       test:
-        [ 
+        [
           CMD-SHELL,
           'python -c "import urllib.request; urllib.request.urlopen(\"http://localhost:8000/\")" || exit 1',
         ]
@@ -60,12 +64,23 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+    networks:
+      - default
+      - netbird-egress
   navidrome:
     image: deluan/navidrome:latest
     container_name: navidrome
+    expose:
+      - 4533
+    restart: unless-stopped
     volumes:
       - /yubalData:/music
       - ./navidrome-data:/data
     environment:
       ND_SCANSCHEDULE: 24h
       ND_LOGLEVEL: info
+
+networks:
+  netbird-egress:
+    external: true
+    name: netbird-egress
