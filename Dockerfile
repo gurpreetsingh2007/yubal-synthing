@@ -20,8 +20,7 @@ FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS python-builder
 
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/*     && apt-get install -y --no-install-recommends curl xz-utils ca-certificates gosu iproute2 \     # --- Cleanup ---
-    && apt-get purge -y xz-utils \
+    && rm -rf /var/lib/apt/lists/*     && apt-get install -y --no-install-recommends curl xz-utils ca-certificates gosu iproute2
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
