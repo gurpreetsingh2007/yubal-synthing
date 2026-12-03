@@ -39,6 +39,7 @@ services:
       - 8000
     environment:
       PUID: "1000"
+      EGRESS_GATEWAY: 172.31.0.2
       PGID: "1000"
       YUBAL_SCHEDULER_ENABLED: "true"
       YUBAL_SCHEDULER_CRON: "0 */6 * * *"
@@ -54,6 +55,8 @@ services:
     volumes:
       - /yubalData:/app/data
       - ./yubalConfig:/app/config
+    cap_add:
+      - NET_ADMIN
     healthcheck:
       test:
         [
@@ -65,8 +68,9 @@ services:
       retries: 3
       start_period: 30s
     networks:
-      - default
-      - netbird-egress
+      default: {}
+      netbird-egress:
+        ipv4_address: 172.31.0.3
   navidrome:
     image: deluan/navidrome:latest
     container_name: navidrome

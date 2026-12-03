@@ -20,7 +20,8 @@ FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS python-builder
 
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/*     && apt-get install -y --no-install-recommends curl xz-utils ca-certificates gosu iproute2 \     # --- Cleanup ---
+    && apt-get purge -y xz-utils \
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
@@ -80,7 +81,18 @@ RUN set -eux \
 COPY --from=python-builder --chown=yubal:yubal /app/.venv /app/.venv
 COPY --from=web-builder --chown=yubal:yubal /app/web/dist ./web/dist
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh \
+    && printf '%s\n' \
+      '#!/bin/sh' \
+      'if [ -n "$EGRESS_GATEWAY" ]; then' \
+      '  ip route replace default via "$EGRESS_GATEWAY" || echo "warning: could not set gateway $EGRESS_GATEWAY" >&2' \
+      'fi' \
+      'exec /entrypoint.sh "$@"' \
+      > /gw-entrypoint.sh \
+    && chmod +x /gw-entrypoint.sh
+
+
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
