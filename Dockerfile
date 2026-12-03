@@ -81,7 +81,6 @@ RUN set -eux \
 COPY --from=python-builder --chown=yubal:yubal /app/.venv /app/.venv
 COPY --from=web-builder --chown=yubal:yubal /app/web/dist ./web/dist
 COPY entrypoint.sh /entrypoint.sh
-COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh \
     && printf '%s\n' \
       '#!/bin/sh' \
