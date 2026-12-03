@@ -8,7 +8,7 @@ services:
     restart: unless-stopped
     expose:
       - 8384
-    uid: "0:0"
+    user: "0:0"
     environment:
       PUID: "1000"
       PGID: "1000"
@@ -39,7 +39,7 @@ services:
     expose:
       - 8000
     ports:
-      - "8123:8000"
+      - "100.127.249.145:8123:8000"
     environment:
       PUID: "1000"
       PGID: "1000"
