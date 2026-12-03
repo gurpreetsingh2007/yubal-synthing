@@ -26,7 +26,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages/ ./packages/
 RUN uv sync --package yubal-api --no-dev --frozen --no-cache --no-editable
-RUN uv pip install --python /app/.venv/bin/python --upgrade --no-deps --prerelease allow yt-dlp \
+RUN uv pip install --python /app/.venv/bin/python --upgrade --prerelease allow "yt-dlp[default]" \
     && uv pip install --python /app/.venv/bin/python --upgrade --no-deps ytmusicapi
 
 # Final runtime image

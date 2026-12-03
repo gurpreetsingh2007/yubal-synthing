@@ -5,7 +5,7 @@ description = "Self-hosted YouTube Music downloader and library manager"
 dependencies = [
   "ytmusicapi>=1.12.2",
   "pydantic>=2.0.0",
-  "yt-dlp==2026.10.26",
+  "yt-dlp[default]>=2025.11.12",
   "pathvalidate>=3.2.0",
   "rapidfuzz>=3.0.0",
   "mediafile>=0.12.0",
@@ -14,7 +14,7 @@ dependencies = [
   # Pin to 1.x for older CPU compatibility (X86_V2 requirement in 2.x)
   "numpy<2.0",
   # JS runtime required by yt-dlp for YouTube's EJS challenge solver
-  "deno>=2.0",
+  "deno>=2.3.0",
 ]
 
 [project.urls]
