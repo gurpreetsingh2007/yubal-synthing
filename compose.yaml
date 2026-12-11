@@ -37,9 +37,17 @@ services:
     restart: unless-stopped
     expose:
       - 8000
+    networks:
+      netbird-egress:
+        ipv4_address: ${NB_IPCHECK_IP:-172.31.0.4}
+    # no `dns:` on purpose: Docker's embedded resolver (127.0.0.11) forwards
+    # to the host's resolvers — exactly the DNS behavior we want to verify.
+    depends_on:
+      netbird-client:
+        condition: service_healthy
+
     environment:
       PUID: "1000"
-      EGRESS_GATEWAY: 172.31.0.2
       PGID: "1000"
       YUBAL_SCHEDULER_ENABLED: "true"
       YUBAL_SCHEDULER_CRON: "0 */6 * * *"
@@ -55,8 +63,6 @@ services:
     volumes:
       - /yubalData:/app/data
       - ./yubalConfig:/app/config
-    cap_add:
-      - NET_ADMIN
     healthcheck:
       test:
         [
@@ -67,9 +73,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
-    networks:
-      netbird-egress:
-        ipv4_address: 172.31.0.3
   navidrome:
     image: deluan/navidrome:latest
     container_name: navidrome
