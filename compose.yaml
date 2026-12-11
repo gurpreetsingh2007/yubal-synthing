@@ -40,11 +40,7 @@ services:
     networks:
       netbird-egress:
         ipv4_address: ${NB_IPCHECK_IP:-172.31.0.4}
-    # no `dns:` on purpose: Docker's embedded resolver (127.0.0.11) forwards
-    # to the host's resolvers — exactly the DNS behavior we want to verify.
-    depends_on:
-      netbird-client:
-        condition: service_healthy
+    
 
     environment:
       PUID: "1000"
