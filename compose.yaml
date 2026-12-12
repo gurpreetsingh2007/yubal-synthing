@@ -40,7 +40,7 @@ services:
     networks:
       netbird-egress:
         ipv4_address: ${NB_IPCHECK_IP:-172.31.0.4}
-    
+        gw_priority: 100
 
     environment:
       PUID: "1000"
