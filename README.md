@@ -38,6 +38,8 @@ Set `PUID`, `PGID`, and `TZ` in your environment to match your host. The example
 
 For private playlists, Liked Music, age-restricted content, or Premium quality, upload YouTube cookies from Yubal's Settings page. Cookies are sensitive account credentials; do not commit them.
 
+To refresh cookies from Firefox without selecting an export file, install `yt-dlp` on the PC with Firefox and run `python scripts/sync-firefox-cookies.py`. The helper checks that Yubal is healthy, opens YouTube Music in Firefox, then extracts only `youtube.com` cookies into a temporary file and removes it after the upload. Sign in if needed, close Firefox, and return to the terminal; the helper asks you to type `yubal.local.proqwerty.fyi` immediately before uploading.
+
 ## Configuration
 
 The most relevant environment variables are:

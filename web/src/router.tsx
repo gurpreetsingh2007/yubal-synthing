@@ -4,6 +4,7 @@ import { Footer } from "@/components/layout/footer";
 import { Header } from "@/components/layout/header";
 import { basePath } from "@/lib/base-path";
 import { JobsPage } from "@/pages/jobs";
+import { NetworkPage } from "@/pages/network";
 import { SubscriptionsPage } from "@/pages/subscriptions";
 import { Toast } from "@heroui/react";
 import {
@@ -55,6 +56,12 @@ const subscriptionsRoute = createRoute({
   component: SubscriptionsPage,
 });
 
-const routeTree = rootRoute.addChildren([jobsRoute, subscriptionsRoute]);
+const networkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/network",
+  component: NetworkPage,
+});
+
+const routeTree = rootRoute.addChildren([jobsRoute, subscriptionsRoute, networkRoute]);
 
 export const router = createRouter({ routeTree, basepath: basePath || "/" });
