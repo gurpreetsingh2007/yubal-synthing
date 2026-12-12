@@ -68,7 +68,7 @@ RUN set -eux \
     && gosu nobody true \
     #
     # --- Cleanup ---
-    && apt-get purge -y curl xz-utils \
+    && apt-get purge -y xz-utils \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/* \
     #
