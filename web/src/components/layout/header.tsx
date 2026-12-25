@@ -21,6 +21,7 @@ import {
   RouterIcon,
   StarIcon,
   XIcon,
+  OrbitIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -28,6 +29,7 @@ const navItems = [
   { label: "Downloads", startIcon: DownloadIcon, href: "/" },
   { label: "My playlists", startIcon: ListMusicIcon, href: "/playlists" },
   { label: "Network", startIcon: RouterIcon, href: "/network" },
+  { label: "Song atlas", startIcon: OrbitIcon, href: "/atlas" },
 ];
 
 export function Header() {

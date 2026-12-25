@@ -41,6 +41,9 @@ services:
       netbird-egress:
         ipv4_address: ${NB_IPCHECK_IP:-172.31.0.4}
         gw_priority: 100
+    depends_on:
+      song-atlas:
+        condition: service_started
 
     environment:
       PUID: "1000"
@@ -56,6 +59,7 @@ services:
       YUBAL_METADATA_CONCURRENCY: "4"
       YUBAL_TZ: Europe/Rome
       YUBAL_JOB_TIMEOUT_SECONDS: "99999"
+      YUBAL_ATLAS_URL: http://song-atlas:8766
     volumes:
       - /yubalData:/app/data
       - ./yubalConfig:/app/config
@@ -69,6 +73,52 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+
+  gemini-web2api:
+    image: ghcr.io/zexadev/gemini-web2api-go:v4.37.0
+    container_name: yubal-gemini-web2api
+    restart: unless-stopped
+    expose:
+      - 8083
+    environment:
+      API_KEY: ${GEMINI_WEB2API_API_KEY:?Set GEMINI_WEB2API_API_KEY in the ignored .env file}
+      ADMIN_TOKEN: ${GEMINI_WEB2API_ADMIN_TOKEN:?Set GEMINI_WEB2API_ADMIN_TOKEN in the ignored .env file}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - gemini-web2api-data:/data
+      - ./song-atlas/gemini-gateway.config.json:/app/config.json:ro
+    command: ["--config", "/app/config.json", "--db", "/data/gemini.db", "--port", "8083"]
+    networks:
+      netbird-egress:
+        gw_priority: 100
+    healthcheck:
+      test: ["CMD", "/app/gemini-web2api", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  song-atlas:
+    build: ./song-atlas
+    container_name: yubal-song-atlas
+    restart: unless-stopped
+    environment:
+      MUSIC_ROOT: /music
+      ATLAS_STATE: /state
+      HF_HOME: /state/huggingface
+      GEMINI_API_BASE_URL: http://gemini-web2api:8083/v1
+      GEMINI_API_KEY: ${GEMINI_WEB2API_API_KEY:?Set GEMINI_WEB2API_API_KEY in the ignored .env file}
+      GEMINI_MODEL: gemini-3.5-flash-lite
+    volumes:
+      - /yubalData:/music:ro
+      - ./song-atlas-state:/state
+    expose:
+      - 8766
+    networks:
+      - netbird-egress
+    depends_on:
+      gemini-web2api:
+        condition: service_healthy
+
   navidrome:
     image: deluan/navidrome:latest
     container_name: navidrome
@@ -86,3 +136,6 @@ networks:
   netbird-egress:
     external: true
     name: netbird-egress
+
+volumes:
+  gemini-web2api-data:

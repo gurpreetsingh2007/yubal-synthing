@@ -1,0 +1,8 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.0
+httpx==0.28.1
+qdrant-client==1.13.3
+sentence-transformers==3.4.1
+umap-learn==0.5.7
+mutagen==1.47.0
+numpy==2.2.3

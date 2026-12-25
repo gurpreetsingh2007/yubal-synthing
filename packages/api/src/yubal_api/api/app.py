@@ -31,6 +31,8 @@ from yubal import cleanup_part_files
 from yubal_api.api.container import Services
 from yubal_api.api.exceptions import register_exception_handlers
 from yubal_api.api.routes import (
+    atlas,
+    atlas,
     cookies,
     health,
     info,
@@ -212,6 +214,8 @@ def create_api_router() -> APIRouter:
     api_router.include_router(cookies.router)
     api_router.include_router(subscriptions.router)
     api_router.include_router(scheduler.router)
+    api_router.include_router(atlas.router)
+    api_router.include_router(atlas.router)
     return api_router
 
 
