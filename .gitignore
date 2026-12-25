@@ -2,6 +2,7 @@
 /config/
 /.env
 /.private/
+/song-atlas-state/
 
 __pycache__/
 *.tsbuildinfo

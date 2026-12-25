@@ -14,6 +14,7 @@ An independent hobby fork of [Yubal](https://github.com/guillevc/yubal), the sel
 - Subscribe to playlists for scheduled syncs.
 - Optionally fetch lyrics and apply ReplayGain.
 - Share one music directory with Syncthing and an optional Navidrome server.
+- Explore analysed tracks in the Song atlas, a local 3D map of genre, mood, and language.
 - Process downloads and metadata lookups concurrently with configurable limits.
 
 This is a personal hobby project. It is maintained independently and may not track upstream changes or releases.
@@ -33,6 +34,15 @@ To start Navidrome as well:
 ```sh
 docker compose --profile media-server up --build -d
 ```
+
+The Song atlas service is included in the default Compose project. It scans the
+music directory read-only, asks Gemini in a fresh browser session for each
+unanalysed track, and keeps metadata and multilingual vectors in
+`./song-atlas-state`. It uses Gemini's public website without signing in; if
+Gemini presents a sign-in screen, CAPTCHA, or usage limit, analysis pauses and
+the Song atlas page shows the browser capture. The worker does not change audio
+files. Open `/atlas` in Yubal to browse the UMAP projection; four analysed
+tracks are needed before the 3D layout can be computed.
 
 Set `PUID`, `PGID`, and `TZ` in your environment to match your host. The example Compose file publishes Syncthing's device ports on the host; adjust those port mappings to suit your network and firewall.
 

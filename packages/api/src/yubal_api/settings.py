@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     )
 
     # Server settings
+    atlas_url: str = Field(default="http://song-atlas:8766", description="Song atlas worker URL")
     host: str = Field(default="127.0.0.1", description="Server host")
     port: int = Field(default=8000, description="Server port")
     reload: bool = Field(default=False, description="Enable auto-reload")
