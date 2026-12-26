@@ -14,7 +14,7 @@ import numpy as np
 from fastapi import FastAPI, HTTPException
 from mutagen import File as MutagenFile
 from qdrant_client import QdrantClient, models
-from sentence_transformers import SentenceTransformer
+from fastembed import TextEmbedding
 from umap import UMAP
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -31,6 +31,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 client = QdrantClient(path=str(STATE / "qdrant"))
 model = None
+VECTOR_SIZE = 384
 try:
     pause_message = json.loads(PAUSE_STATE_FILE.read_text()).get("message", "") if PAUSE_STATE_FILE.exists() else ""
 except (OSError, ValueError, AttributeError):
@@ -69,16 +70,16 @@ def pause_worker(message):
 def get_model():
     global model
     if model is None:
-        model = SentenceTransformer(MODEL_NAME, device="cpu")
+        model = TextEmbedding(model_name=MODEL_NAME)
     return model
 
 
 def setup_collection():
-    dimension = get_model().get_sentence_embedding_dimension()
+    get_model()
     if not client.collection_exists(COLLECTION):
         client.create_collection(
             COLLECTION,
-            vectors_config=models.VectorParams(size=dimension, distance=models.Distance.COSINE),
+            vectors_config=models.VectorParams(size=VECTOR_SIZE, distance=models.Distance.COSINE),
         )
 
 
@@ -207,7 +208,7 @@ async def analyse(path, title, artist):
         f"Title: {title}. Artist: {artist}. Genre: {info['genre']}. Mood: {info['mood']}. "
         f"Language: {info['language']}. Themes: {', '.join(info['themes'])}. Description: {info['description']}"
     )
-    vector = get_model().encode(embedding_text, normalize_embeddings=True).tolist()
+    vector = next(get_model().embed([embedding_text])).tolist()
     client.upsert(
         COLLECTION,
         [
