@@ -3,17 +3,19 @@ import { Button, Input } from "@heroui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 
 type ColorBy = "genre" | "mood" | "language";
-const colors = ["#7c3aed", "#0ea5e9", "#f97316", "#10b981", "#e11d48", "#d4a72c", "#6366f1", "#14b8a6", "#db2777", "#84cc16"];
-const color = (value: string, categories: string[]) => colors[categories.indexOf(value) % colors.length] ?? "#7c3aed";
+const color = (value: string, categories: string[]) => {
+  const index = categories.indexOf(value);
+  if (index < 0) return "#7c3aed";
+  const hue = (index * 360) / Math.max(categories.length, 1);
+  return `hsl(${hue} 76% 57%)`;
+};
 
-function AtlasCanvas({ points, colorBy, focusId, onPick }: { points: AtlasSong[]; colorBy: ColorBy; focusId: string | null; onPick: (song: AtlasSong) => void }) {
+function AtlasCanvas({ points, categories, colorBy, focusId, onPick }: { points: AtlasSong[]; categories: string[]; colorBy: ColorBy; focusId: string | null; onPick: (song: AtlasSong) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const redraw = useRef<() => void>(() => undefined);
   const projected = useRef<Array<{ song: AtlasSong; x: number; y: number; r: number }>>([]);
   const camera = useRef({ yaw: 0.4, pitch: -0.22, zoom: 1, panX: 0, panY: 0, lastX: 0, lastY: 0, dragging: false, moved: false });
   const [hovered, setHovered] = useState<{ song: AtlasSong; x: number; y: number } | null>(null);
-  const categories = useMemo(() => [...new Set(points.map((point) => point[colorBy]))].sort(), [points, colorBy]);
-
   useEffect(() => {
     const element = canvas.current;
     const context = element?.getContext("2d");
@@ -167,6 +169,8 @@ export function AtlasPage() {
   }, [refresh]);
 
   const points = useMemo(() => (data?.points ?? []).filter((point) => `${point.title} ${point.artist} ${point.genre} ${point.mood}`.toLowerCase().includes(query.toLowerCase())), [data, query]);
+  const categories = useMemo(() => [...new Set((data?.points ?? []).map((point) => point[colorBy]))].sort(), [data, colorBy]);
+  const visibleCategories = useMemo(() => [...new Set(points.map((point) => point[colorBy]))].sort(), [points, colorBy]);
   const status = data?.status;
   const total = status?.total ?? ((status?.analysed ?? 0) + (status?.pending ?? 0) + (status?.failed ?? 0));
   const progress = total ? Math.min(100, Math.round(((status?.analysed ?? 0) / total) * 100)) : 0;
@@ -224,7 +228,7 @@ export function AtlasPage() {
     </div>
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="relative min-w-0">
-        <AtlasCanvas points={points} colorBy={colorBy} focusId={selected?.id ?? null} onPick={pick} />
+        <AtlasCanvas points={points} categories={categories} colorBy={colorBy} focusId={selected?.id ?? null} onPick={pick} />
         {data && !data.umap_ready && <div className="text-muted pointer-events-none absolute inset-x-3 bottom-3 text-center text-xs">A spatial layout appears after four songs have been analysed.</div>}
       </div>
       <aside className="border-separator bg-background rounded-xl border p-3">
@@ -239,7 +243,7 @@ export function AtlasPage() {
       </aside>
     </div>
     <div className="flex flex-wrap gap-x-4 gap-y-2">
-      {[...new Set(points.map((point) => point[colorBy]))].sort().map((category, _, all) => <span key={category} className="inline-flex items-center gap-1.5 text-xs"><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color(category, all) }} />{category}</span>)}
+      {visibleCategories.map((category) => <span key={category} className="inline-flex items-center gap-1.5 text-xs"><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color(category, categories) }} />{category}</span>)}
     </div>
     {selected && <div className="border-separator bg-background rounded-xl border p-5">
       <button className="float-right text-muted" onClick={() => setSelected(null)} aria-label="Close song details">Close</button>
