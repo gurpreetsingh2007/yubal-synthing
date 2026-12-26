@@ -86,8 +86,8 @@ services:
       TZ: ${TZ:-UTC}
     volumes:
       - gemini-web2api-data:/data
-      - ./song-atlas/gemini-gateway.config.json:/app/config.json:ro
-    command: ["--config", "/app/config.json", "--db", "/data/gemini.db", "--port", "8083"]
+      - ./song-atlas/gateway-config:/app/configs:ro
+    command: ["--config", "/app/configs/config.json", "--db", "/data/gemini.db", "--port", "8083"]
     networks:
       netbird-egress:
         gw_priority: 100
