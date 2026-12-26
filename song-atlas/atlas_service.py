@@ -38,6 +38,7 @@ except ValueError:
     WORKER_COUNT = 2
 DISCOVERY_INTERVAL_SECONDS = 30
 client = QdrantClient(path=str(STATE / "qdrant"))
+categories_normalized = False
 model = None
 VECTOR_SIZE = 384
 try:
@@ -183,11 +184,78 @@ def get_model():
 
 
 def setup_collection():
+    global categories_normalized
     if not client.collection_exists(COLLECTION):
         client.create_collection(
             COLLECTION,
             vectors_config=models.VectorParams(size=VECTOR_SIZE, distance=models.Distance.COSINE),
         )
+    if not categories_normalized:
+        normalize_stored_categories()
+        categories_normalized = True
+
+
+def category_key(value):
+    key = str(value).strip().casefold()
+    key = re.sub(r"[\u2010-\u2015-]+", " ", key)
+    key = re.sub(r"\s*/\s*", "/", key)
+    return re.sub(r"\s+", " ", key)
+
+
+CATEGORY_ALIASES = {
+    "genre": {
+        "lo fi hip hop": "Lo-fi Hip Hop",
+        "lofi hip hop": "Lo-fi Hip Hop",
+        "jazz pop": "Jazz Pop",
+        "classical soundtrack": "Classical / Soundtrack",
+        "classical/soundtrack": "Classical / Soundtrack",
+        "neo classical": "Neo-classical",
+        "indie folk": "Indie Folk",
+        "hip hop/rap": "Hip Hop/Rap",
+    },
+    "language": {
+        "english": "English",
+        "french": "French",
+        "instrumental": "Instrumental",
+        "japanese": "Japanese",
+        "korean": "Korean",
+        "portuguese": "Portuguese",
+    },
+}
+
+
+def normalize_category(value, field):
+    cleaned = re.sub(r"\s+", " ", str(value)).strip()
+    if not cleaned:
+        return cleaned
+    key = category_key(cleaned)
+    aliases = CATEGORY_ALIASES.get(field, {})
+    if key in aliases:
+        return aliases[key]
+    if field == "language":
+        return cleaned.title()
+    return re.sub(r"\s*/\s*", " / ", cleaned.title())
+
+
+def normalize_song_info(info):
+    normalized = dict(info)
+    for field in ("genre", "mood", "language"):
+        normalized[field] = normalize_category(normalized[field], field)
+    return normalized
+
+
+def normalize_stored_categories():
+    if not client.collection_exists(COLLECTION):
+        return
+    for point in scroll_all(with_payload=True, with_vectors=False):
+        payload = point.payload or {}
+        updates = {
+            field: normalize_category(payload[field], field)
+            for field in ("genre", "mood", "language")
+            if isinstance(payload.get(field), str) and payload[field] != normalize_category(payload[field], field)
+        }
+        if updates:
+            client.set_payload(COLLECTION, payload=updates, points=[point.id])
 
 
 def scroll_all(*, with_payload, with_vectors):
@@ -320,7 +388,7 @@ async def analyse(path, title, artist):
     )
     for attempt in range(3):
         try:
-            info = parse_answer(await ask(prompt))
+            info = normalize_song_info(parse_answer(await ask(prompt)))
             break
         except GeminiRequestPaused as exc:
             raise exc
