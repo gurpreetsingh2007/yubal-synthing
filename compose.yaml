@@ -84,7 +84,7 @@ services:
       ADMIN_TOKEN: ${GEMINI_WEB2API_ADMIN_TOKEN:?Set GEMINI_WEB2API_ADMIN_TOKEN in the ignored .env file}
       TZ: ${TZ:-UTC}
     volumes:
-      - gemini-web2api-data:/data
+      - ./gemini-web2api-data:/data
       - ./song-atlas/gateway-config:/app/configs:ro
     command:
       [
@@ -98,11 +98,28 @@ services:
     networks:
       netbird-egress:
         gw_priority: 100
+    depends_on:
+      gemini-web2api-state-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "/app/gemini-web2api", "--version"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+  gemini-web2api-state-init:
+    image: alpine:3.22
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        if [ -z "$$(ls -A /data 2>/dev/null)" ] && [ -n "$$(ls -A /legacy 2>/dev/null)" ]; then
+          cp -a /legacy/. /data/;
+        fi;
+        chown -R 65532:65532 /data
+    volumes:
+      - ./gemini-web2api-data:/data
+      - gemini-web2api-data:/legacy:ro
 
   song-atlas:
     build: ./song-atlas
@@ -145,4 +162,5 @@ networks:
     name: netbird-egress
 
 volumes:
+  # Read-only migration source; active gateway data lives in ./gemini-web2api-data.
   gemini-web2api-data:

@@ -36,3 +36,8 @@ async def get_nearest(point_id: str):
 @router.post("/resume")
 async def resume_worker():
     return await _request("POST", "/resume")
+
+
+@router.post("/retry-failed")
+async def retry_failed_songs():
+    return await _request("POST", "/retry-failed")

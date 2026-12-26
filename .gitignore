@@ -3,6 +3,7 @@
 /.env
 /.private/
 /song-atlas-state/
+/gemini-web2api-data/
 
 __pycache__/
 *.tsbuildinfo

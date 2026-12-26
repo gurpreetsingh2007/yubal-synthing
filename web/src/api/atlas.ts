@@ -21,9 +21,18 @@ export type AtlasStatus = {
   message: string;
   analysed: number;
   pending: number;
+  total?: number;
   model: string;
   paused: boolean;
   failed: number;
+  current_song?: string;
+  last_success_at?: string | null;
+  last_error?: string;
+  retrying?: number;
+  next_retry_at?: string | null;
+  requests?: number;
+  request_errors?: number;
+  json_retries?: number;
 };
 
 export type AtlasData = { points: AtlasSong[]; umap_ready: boolean; status: AtlasStatus };
@@ -38,3 +47,4 @@ export const getAtlas = () => request<AtlasData>("");
 export const getNearest = (id: string) =>
   request<Array<AtlasSong & { score: number }>>(`/nearest/${encodeURIComponent(id)}`);
 export const resumeAtlas = () => request<{ ok: boolean }>("/resume", { method: "POST" });
+export const retryFailedAtlas = () => request<{ ok: boolean }>("/retry-failed", { method: "POST" });

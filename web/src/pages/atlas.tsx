@@ -1,12 +1,12 @@
-import { getAtlas, getNearest, resumeAtlas, type AtlasSong } from "@/api/atlas";
+import { getAtlas, getNearest, resumeAtlas, retryFailedAtlas, type AtlasSong } from "@/api/atlas";
 import { Button, Input } from "@heroui/react";
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 
 type ColorBy = "genre" | "mood" | "language";
 const colors = ["#7c3aed", "#0ea5e9", "#f97316", "#10b981", "#e11d48", "#d4a72c", "#6366f1", "#14b8a6", "#db2777", "#84cc16"];
 const color = (value: string, categories: string[]) => colors[categories.indexOf(value) % colors.length] ?? "#7c3aed";
 
-function AtlasCanvas({ points, colorBy, onPick }: { points: AtlasSong[]; colorBy: ColorBy; onPick: (song: AtlasSong) => void }) {
+function AtlasCanvas({ points, colorBy, focusId, onPick }: { points: AtlasSong[]; colorBy: ColorBy; focusId: string | null; onPick: (song: AtlasSong) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const redraw = useRef<() => void>(() => undefined);
   const projected = useRef<Array<{ song: AtlasSong; x: number; y: number; r: number }>>([]);
@@ -26,17 +26,21 @@ function AtlasCanvas({ points, colorBy, onPick }: { points: AtlasSong[]; colorBy
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
       context.fillStyle = "#10131c";
       context.fillRect(0, 0, bounds.width, bounds.height);
-      const max = Math.max(1, ...points.flatMap((point) => [Math.abs(point.x), Math.abs(point.y), Math.abs(point.z)]));
+      const center = points.length
+        ? points.reduce((sum, point) => ({ x: sum.x + point.x / points.length, y: sum.y + point.y / points.length, z: sum.z + point.z / points.length }), { x: 0, y: 0, z: 0 })
+        : { x: 0, y: 0, z: 0 };
+      const max = Math.max(1, ...points.flatMap((point) => [Math.abs(point.x - center.x), Math.abs(point.y - center.y), Math.abs(point.z - center.z)]));
       const scale = Math.min(bounds.width, bounds.height) * 0.34 / max * camera.current.zoom;
       const cy = Math.cos(camera.current.yaw), sy = Math.sin(camera.current.yaw);
       const cp = Math.cos(camera.current.pitch), sp = Math.sin(camera.current.pitch);
       projected.current = points.map((song) => {
-        const x1 = song.x * cy - song.z * sy;
-        const z1 = song.x * sy + song.z * cy;
-        const y1 = song.y * cp - z1 * sp;
-        const z2 = song.y * sp + z1 * cp;
+        const x = song.x - center.x, y = song.y - center.y, z = song.z - center.z;
+        const x1 = x * cy - z * sy;
+        const z1 = x * sy + z * cy;
+        const y1 = y * cp - z1 * sp;
+        const z2 = y * sp + z1 * cp;
         const perspective = 4 / Math.max(1, 4 + z2 / max);
-        return { song, x: bounds.width / 2 + camera.current.panX + x1 * scale * perspective, y: bounds.height / 2 + camera.current.panY - y1 * scale * perspective, r: Math.max(3, 5 * perspective) };
+        return { song, x: bounds.width / 2 + camera.current.panX + x1 * scale * perspective, y: bounds.height / 2 + camera.current.panY - y1 * scale * perspective, r: Math.max(4, 6 * perspective) };
       }).sort((a, b) => a.r - b.r);
       for (const point of projected.current) {
         context.beginPath();
@@ -53,6 +57,26 @@ function AtlasCanvas({ points, colorBy, onPick }: { points: AtlasSong[]; colorBy
     observer.observe(element);
     return () => observer.disconnect();
   }, [points, colorBy, categories]);
+
+  useEffect(() => {
+    if (!focusId || !canvas.current) return;
+    const point = projected.current.find((entry) => entry.song.id === focusId);
+    if (!point) return;
+    const bounds = canvas.current.getBoundingClientRect();
+    camera.current.panX += bounds.width / 2 - point.x;
+    camera.current.panY += bounds.height / 2 - point.y;
+    redraw.current();
+  }, [focusId, points]);
+
+  const zoomBy = (factor: number) => {
+    camera.current.zoom = Math.max(0.35, Math.min(6, camera.current.zoom * factor));
+    redraw.current();
+  };
+
+  const resetCamera = () => {
+    camera.current = { ...camera.current, yaw: 0.4, pitch: -0.22, zoom: 1, panX: 0, panY: 0 };
+    redraw.current();
+  };
 
   const pointAt = (event: PointerEvent<HTMLCanvasElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -106,14 +130,16 @@ function AtlasCanvas({ points, colorBy, onPick }: { points: AtlasSong[]; colorBy
       }}
       onWheel={(event) => {
         event.preventDefault();
-        camera.current.zoom = Math.max(0.35, Math.min(6, camera.current.zoom * (event.deltaY < 0 ? 1.12 : 0.89)));
-        redraw.current();
+        zoomBy(event.deltaY < 0 ? 1.12 : 0.89);
       }}
-      onDoubleClick={() => {
-        camera.current = { ...camera.current, yaw: 0.4, pitch: -0.22, zoom: 1, panX: 0, panY: 0 };
-        redraw.current();
-      }}
+      onDoubleClick={resetCamera}
     />
+    <div className="absolute right-3 top-3 flex items-center gap-1 rounded-xl border border-white/10 bg-black/70 p-1 shadow-lg">
+      <button className="rounded-lg px-3 py-2 text-sm text-white hover:bg-white/10" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>+</button>
+      <button className="rounded-lg px-3 py-2 text-sm text-white hover:bg-white/10" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>−</button>
+      <button className="rounded-lg px-3 py-2 text-xs text-white hover:bg-white/10" onClick={resetCamera}>Reset view</button>
+    </div>
+    <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-black/60 px-3 py-2 text-xs text-white/75">{points.length} songs · drag to rotate · Shift-drag to pan</div>
     {hovered && <div className="pointer-events-none absolute z-10 max-w-64 rounded-lg border border-white/15 bg-black/90 px-3 py-2 text-xs text-white shadow-xl" style={{ left: Math.min(hovered.x + 12, Math.max(8, (canvas.current?.clientWidth ?? 300) - 270)), top: Math.max(8, hovered.y - 62) }}>
       <strong className="block">{hovered.song.title}</strong>
       <span>{hovered.song.artist}</span>
@@ -130,18 +156,27 @@ export function AtlasPage() {
   const [nearest, setNearest] = useState<Array<AtlasSong & { score: number }>>([]);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    let active = true;
-    const refresh = () => getAtlas().then((next) => active && setData(next)).catch((reason: Error) => active && setError(reason.message));
-    void refresh();
-    const timer = setInterval(refresh, 15000);
-    return () => { active = false; clearInterval(timer); };
+  const refresh = useCallback(() => {
+    void getAtlas().then((next) => { setData(next); setError(""); }).catch((reason: Error) => setError(reason.message));
   }, []);
 
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 10000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
   const points = useMemo(() => (data?.points ?? []).filter((point) => `${point.title} ${point.artist} ${point.genre} ${point.mood}`.toLowerCase().includes(query.toLowerCase())), [data, query]);
+  const status = data?.status;
+  const total = status?.total ?? ((status?.analysed ?? 0) + (status?.pending ?? 0) + (status?.failed ?? 0));
+  const progress = total ? Math.min(100, Math.round(((status?.analysed ?? 0) / total) * 100)) : 0;
   const pick = (song: AtlasSong) => {
     setSelected(song);
     void getNearest(song.id).then(setNearest).catch(() => setNearest([]));
+  };
+
+  const runAction = (action: () => Promise<{ ok: boolean }>) => {
+    void action().then(refresh).catch((reason: Error) => setError(reason.message));
   };
 
   return <section className="space-y-5">
@@ -150,10 +185,32 @@ export function AtlasPage() {
       <p className="text-muted mt-1 text-sm">Drag to rotate, Shift-drag to pan, scroll to zoom, and double-click to reset.</p>
     </div>
     {error && <p className="text-danger text-sm">{error}</p>}
-    {data && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-separator p-3 text-sm">
-      <span className="capitalize">{data.status.state}</span>
-      <span className="text-muted">{data.status.message} · {data.status.analysed} analysed · {data.status.model}</span>
-      {data.status.paused && <Button size="sm" onPress={() => void resumeAtlas()}>Resume worker</Button>}
+    {status && <div className="border-separator bg-background space-y-4 rounded-xl border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-sm font-medium"><span className={`h-2.5 w-2.5 rounded-full ${status.paused ? "bg-amber-400" : status.state === "error" ? "bg-red-500" : "bg-emerald-500"}`} />{status.state}</div>
+          <p className="text-muted mt-1 truncate text-sm">{status.current_song || status.message}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {status.paused && <Button size="sm" onPress={() => runAction(resumeAtlas)}>Resume worker</Button>}
+          {status.failed > 0 && <Button size="sm" variant="secondary" onPress={() => runAction(retryFailedAtlas)}>Retry failed songs ({status.failed})</Button>}
+        </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Library" value={total} detail="songs found" />
+        <Stat label="Analysed" value={status.analysed} detail={`${progress}% complete`} />
+        <Stat label="Remaining" value={status.pending} detail={status.retrying ? `${status.retrying} waiting to retry` : "waiting for analysis"} />
+        <Stat label="Needs review" value={status.failed} detail={`${status.json_retries ?? 0} JSON retries this run`} />
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-violet-500 transition-[width]" style={{ width: `${progress}%` }} /></div>
+      <div className="text-muted flex flex-wrap gap-x-5 gap-y-1 text-xs">
+        <span>Model: {status.model}</span>
+        <span>Gateway calls this run: {status.requests ?? 0}</span>
+        <span>Call errors: {status.request_errors ?? 0}</span>
+        {status.last_success_at && <span>Last completed: {new Date(status.last_success_at).toLocaleString()}</span>}
+        {status.next_retry_at && <span>Next retry: {new Date(status.next_retry_at).toLocaleTimeString()}</span>}
+        {status.last_error && <span className="text-amber-300">Last issue: {status.last_error}</span>}
+      </div>
     </div>}
     <div className="flex flex-wrap gap-3">
       <Input aria-label="Search songs" placeholder="Search title, artist, genre, mood" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-60 flex-1" />
@@ -163,9 +220,21 @@ export function AtlasPage() {
         </select>
       </label>
     </div>
-    <div className="relative">
-      <AtlasCanvas points={points} colorBy={colorBy} onPick={pick} />
-      {data && !data.umap_ready && <div className="text-muted absolute inset-x-0 bottom-3 text-center text-xs">UMAP layout appears after four songs have been analysed.</div>}
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="relative min-w-0">
+        <AtlasCanvas points={points} colorBy={colorBy} focusId={selected?.id ?? null} onPick={pick} />
+        {data && !data.umap_ready && <div className="text-muted pointer-events-none absolute inset-x-3 bottom-3 text-center text-xs">A spatial layout appears after four songs have been analysed.</div>}
+      </div>
+      <aside className="border-separator bg-background rounded-xl border p-3">
+        <div className="mb-3 flex items-center justify-between"><h2 className="font-medium">Songs</h2><span className="text-muted text-xs">{points.length} shown</span></div>
+        <div className="max-h-[62vh] space-y-1 overflow-y-auto">
+          {points.map((song) => <button key={song.id} onClick={() => pick(song)} className={`hover:bg-white/8 w-full rounded-lg px-3 py-2 text-left ${selected?.id === song.id ? "bg-violet-500/15" : ""}`}>
+            <span className="block truncate text-sm font-medium">{song.title}</span>
+            <span className="text-muted block truncate text-xs">{song.artist} · {song.genre}</span>
+          </button>)}
+          {!points.length && <p className="text-muted px-3 py-6 text-center text-sm">{data?.status.pending ? "Songs will appear as analysis completes." : "No matching songs yet."}</p>}
+        </div>
+      </aside>
     </div>
     <div className="flex flex-wrap gap-x-4 gap-y-2">
       {[...new Set(points.map((point) => point[colorBy]))].sort().map((category, _, all) => <span key={category} className="inline-flex items-center gap-1.5 text-xs"><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color(category, all) }} />{category}</span>)}
@@ -180,4 +249,12 @@ export function AtlasPage() {
       <ul className="mt-2 space-y-1 text-sm">{nearest.map((song) => <li key={song.id}>{song.title} <span className="text-muted">— {song.artist} · {song.genre}</span></li>)}</ul>
     </div>}
   </section>;
+}
+
+function Stat({ label, value, detail }: { label: string; value: number; detail: string }) {
+  return <div className="rounded-lg border border-separator/70 px-3 py-2.5">
+    <div className="text-muted text-xs">{label}</div>
+    <div className="mt-1 text-xl font-semibold tabular-nums">{value}</div>
+    <div className="text-muted mt-0.5 truncate text-xs">{detail}</div>
+  </div>;
 }
