@@ -4,46 +4,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } 
 
 type ColorBy = "genre" | "mood" | "language";
 function categoryPalette(count: number) {
-  const candidates: Array<{ value: string; rgb: number[] }> = [];
-  for (let hue = 0; hue < 360; hue += 10) {
-    for (const saturation of [76, 92]) {
-      for (const lightness of [48, 58, 68]) {
-        const chroma = (1 - Math.abs((2 * lightness) / 100 - 1)) * (saturation / 100);
-        const section = hue / 60;
-        const secondary = chroma * (1 - Math.abs((section % 2) - 1));
-        const channels = section < 1 ? [chroma, secondary, 0]
-          : section < 2 ? [secondary, chroma, 0]
-            : section < 3 ? [0, chroma, secondary]
-              : section < 4 ? [0, secondary, chroma]
-                : section < 5 ? [secondary, 0, chroma]
-                  : [chroma, 0, secondary];
-        const offset = lightness / 100 - chroma / 2;
-        const rgb = channels.map((channel) => Math.round((channel + offset) * 255));
-        const hex = `#${rgb.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
-        candidates.push({ value: hex, rgb });
-      }
-    }
-  }
-
-  const palette: Array<{ value: string; rgb: number[] }> = [];
-  const distance = (left: number[], right: number[]) => left.reduce((sum, channel, index) => sum + (channel - (right[index] ?? 0)) ** 2, 0);
-  while (palette.length < Math.min(count, candidates.length)) {
-    const next = candidates.reduce((best, candidate) => {
-      const nearest = palette.length
-        ? Math.min(...palette.map((chosen) => distance(candidate.rgb, chosen.rgb)))
-        : candidate.rgb.reduce((sum, channel) => sum + channel, 0);
-      const bestDistance = palette.length
-        ? Math.min(...palette.map((chosen) => distance(best.rgb, chosen.rgb)))
-        : best.rgb.reduce((sum, channel) => sum + channel, 0);
-      return nearest > bestDistance ? candidate : best;
-    }, candidates.find((candidate) => !palette.includes(candidate))!);
-    palette.push(next);
-    candidates.splice(candidates.indexOf(next), 1);
-  }
-  return palette.map(({ value }) => value);
+  return Array.from({ length: count }, (_, index) => {
+    const hue = (index * 137.508) % 360;
+    const saturation = [82, 94, 72][Math.floor(index / 17) % 3];
+    const lightness = [56, 48, 64][Math.floor(index / 51) % 3];
+    return `hsl(${hue.toFixed(3)} ${saturation}% ${lightness}%)`;
+  });
 }
 
 const color = (value: string, categories: string[], palette: string[]) => palette[categories.indexOf(value)] ?? "#7c3aed";
+
+function categoryGroup(value: string) {
+  const firstPart = value.split(/[/,]/, 1)[0]?.trim() ?? value.trim();
+  return firstPart.split(/\s+/, 1)[0] || "Other";
+}
 
 function AtlasCanvas({ points, categories, palette, colorBy, focusId, onPick }: { points: AtlasSong[]; categories: string[]; palette: string[]; colorBy: ColorBy; focusId: string | null; onPick: (song: AtlasSong) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -189,6 +163,7 @@ export function AtlasPage() {
   const [data, setData] = useState<Awaited<ReturnType<typeof getAtlas>> | null>(null);
   const [query, setQuery] = useState("");
   const [colorBy, setColorBy] = useState<ColorBy>("genre");
+  const [categoryFilter, setCategoryFilter] = useState<{ type: "group" | "category"; value: string } | null>(null);
   const [selected, setSelected] = useState<AtlasSong | null>(null);
   const [nearest, setNearest] = useState<Array<AtlasSong & { score: number }>>([]);
   const [error, setError] = useState("");
@@ -203,10 +178,30 @@ export function AtlasPage() {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  const points = useMemo(() => (data?.points ?? []).filter((point) => `${point.title} ${point.artist} ${point.genre} ${point.mood}`.toLowerCase().includes(query.toLowerCase())), [data, query]);
   const categories = useMemo(() => [...new Set((data?.points ?? []).map((point) => point[colorBy]))].sort(), [data, colorBy]);
   const palette = useMemo(() => categoryPalette(categories.length), [categories.length]);
-  const visibleCategories = useMemo(() => [...new Set(points.map((point) => point[colorBy]))].sort(), [points, colorBy]);
+  const categoryGroups = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const point of data?.points ?? []) counts.set(point[colorBy], (counts.get(point[colorBy]) ?? 0) + 1);
+    const groups = new Map<string, Array<{ name: string; count: number }>>();
+    for (const category of categories) {
+      const root = categoryGroup(category);
+      groups.set(root, [...(groups.get(root) ?? []), { name: category, count: counts.get(category) ?? 0 }]);
+    }
+    return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([name, children]) => ({
+      name,
+      count: children.reduce((sum, child) => sum + child.count, 0),
+      children,
+    }));
+  }, [categories, colorBy, data]);
+  const points = useMemo(() => (data?.points ?? []).filter((point) => {
+    const matchesSearch = `${point.title} ${point.artist} ${point.genre} ${point.mood} ${point.language}`.toLowerCase().includes(query.toLowerCase());
+    const category = point[colorBy];
+    const matchesCategory = !categoryFilter || (categoryFilter.type === "category"
+      ? category === categoryFilter.value
+      : categoryGroup(category) === categoryFilter.value);
+    return matchesSearch && matchesCategory;
+  }), [categoryFilter, colorBy, data, query]);
   const status = data?.status;
   const total = status?.total ?? ((status?.analysed ?? 0) + (status?.pending ?? 0) + (status?.failed ?? 0));
   const progress = total ? Math.min(100, Math.round(((status?.analysed ?? 0) / total) * 100)) : 0;
@@ -258,11 +253,33 @@ export function AtlasPage() {
     <div className="flex flex-wrap gap-3">
       <Input aria-label="Search songs" placeholder="Search title, artist, genre, mood" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-60 flex-1" />
       <label className="text-muted flex items-center gap-2 text-sm">Colour by
-        <select aria-label="Colour points by" value={colorBy} onChange={(event) => setColorBy(event.target.value as ColorBy)} className="bg-background border-separator text-foreground rounded-lg border px-3 py-2">
+        <select aria-label="Colour points by" value={colorBy} onChange={(event) => { setColorBy(event.target.value as ColorBy); setCategoryFilter(null); }} className="bg-background border-separator text-foreground rounded-lg border px-3 py-2">
           <option value="genre">Genre</option><option value="mood">Mood</option><option value="language">Language</option>
         </select>
       </label>
     </div>
+    <section className="border-separator bg-background rounded-xl border p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div><h2 className="font-medium capitalize">{colorBy} tree</h2><p className="text-muted text-xs">Choose a branch or category to filter the map.</p></div>
+        {categoryFilter && <Button size="sm" variant="secondary" onPress={() => setCategoryFilter(null)}>Clear category filter</Button>}
+      </div>
+      <div className="grid max-h-64 gap-1 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
+        {categoryGroups.map((group) => <details key={group.name} open={categoryFilter?.type === "group" ? categoryFilter.value === group.name : categoryFilter?.type === "category" && categoryGroup(categoryFilter.value) === group.name} className="rounded-lg border border-separator/60 px-2 py-1.5">
+          <summary className="flex cursor-pointer list-none items-center gap-2 text-sm">
+            <i className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color(group.children[0]?.name ?? group.name, categories, palette) }} />
+            <span className="min-w-0 flex-1 truncate font-medium">{group.name}</span>
+            <span className="text-muted text-xs">{group.children.length} · {group.count}</span>
+          </summary>
+          <button className={`hover:bg-white/8 mt-1 w-full rounded px-2 py-1 text-left text-xs ${categoryFilter?.type === "group" && categoryFilter.value === group.name ? "bg-violet-500/15" : ""}`} onClick={() => setCategoryFilter(categoryFilter?.type === "group" && categoryFilter.value === group.name ? null : { type: "group", value: group.name })}>Show all {group.name} songs</button>
+          <div className="ml-2 border-l border-separator/70 pl-2">
+            {group.children.map((child) => <button key={child.name} className={`hover:bg-white/8 flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs ${categoryFilter?.type === "category" && categoryFilter.value === child.name ? "bg-violet-500/15" : ""}`} onClick={() => setCategoryFilter(categoryFilter?.type === "category" && categoryFilter.value === child.name ? null : { type: "category", value: child.name })}>
+              <i className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color(child.name, categories, palette) }} />
+              <span className="min-w-0 flex-1 truncate">{child.name}</span><span className="text-muted">{child.count}</span>
+            </button>)}
+          </div>
+        </details>)}
+      </div>
+    </section>
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="relative min-w-0">
         <AtlasCanvas points={points} categories={categories} palette={palette} colorBy={colorBy} focusId={selected?.id ?? null} onPick={pick} />
@@ -278,9 +295,6 @@ export function AtlasPage() {
           {!points.length && <p className="text-muted px-3 py-6 text-center text-sm">{data?.status.pending ? "Songs will appear as analysis completes." : "No matching songs yet."}</p>}
         </div>
       </aside>
-    </div>
-    <div className="flex flex-wrap gap-x-4 gap-y-2">
-      {visibleCategories.map((category) => <span key={category} className="inline-flex items-center gap-1.5 text-xs"><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color(category, categories, palette) }} />{category}</span>)}
     </div>
     {selected && <div className="border-separator bg-background rounded-xl border p-5">
       <button className="float-right text-muted" onClick={() => setSelected(null)} aria-label="Close song details">Close</button>
