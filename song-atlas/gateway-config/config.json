@@ -3,7 +3,7 @@
   "retry_delay_sec": 0,
   "retry_on_timeout": false,
   "default_model": "gemini-3.5-flash-lite",
-  "per_ip_concurrent": 1,
+  "per_ip_concurrent": 2,
   "per_ip_rpm": 10,
   "per_ip_rph": 80,
   "proxy": "",

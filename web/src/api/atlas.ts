@@ -33,6 +33,10 @@ export type AtlasStatus = {
   requests?: number;
   request_errors?: number;
   json_retries?: number;
+  worker_count?: number;
+  gateway_concurrency?: number | null;
+  in_progress?: number;
+  current_songs?: string[];
 };
 
 export type AtlasData = { points: AtlasSong[]; umap_ready: boolean; status: AtlasStatus };

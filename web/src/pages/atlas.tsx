@@ -199,12 +199,14 @@ export function AtlasPage() {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Library" value={total} detail="songs found" />
         <Stat label="Analysed" value={status.analysed} detail={`${progress}% complete`} />
-        <Stat label="Remaining" value={status.pending} detail={status.retrying ? `${status.retrying} waiting to retry` : "waiting for analysis"} />
+        <Stat label="Remaining" value={status.pending} detail={`${status.in_progress ?? 0} in progress · ${status.retrying ?? 0} retrying`} />
         <Stat label="Needs review" value={status.failed} detail={`${status.json_retries ?? 0} JSON retries this run`} />
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-violet-500 transition-[width]" style={{ width: `${progress}%` }} /></div>
       <div className="text-muted flex flex-wrap gap-x-5 gap-y-1 text-xs">
         <span>Model: {status.model}</span>
+        <span>Workers: {status.in_progress ?? 0} active of {status.worker_count ?? 1}</span>
+        {status.gateway_concurrency !== undefined && <span>Gateway slots: {status.gateway_concurrency === 0 ? "unlimited" : status.gateway_concurrency}</span>}
         <span>Gateway calls this run: {status.requests ?? 0}</span>
         <span>Call errors: {status.request_errors ?? 0}</span>
         {status.last_success_at && <span>Last completed: {new Date(status.last_success_at).toLocaleString()}</span>}

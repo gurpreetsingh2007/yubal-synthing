@@ -30,7 +30,13 @@ PAUSE_STATE_FILE = STATE / "paused.json"
 RETRY_STATE_FILE = STATE / "retry-state.json"
 GEMINI_API_BASE_URL = os.getenv("GEMINI_API_BASE_URL", "http://gemini-web2api:8083/v1").rstrip("/")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_ADMIN_TOKEN = os.getenv("GEMINI_ADMIN_TOKEN", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+try:
+    WORKER_COUNT = min(4, max(1, int(os.getenv("ATLAS_WORKERS", "2"))))
+except ValueError:
+    WORKER_COUNT = 2
+DISCOVERY_INTERVAL_SECONDS = 30
 client = QdrantClient(path=str(STATE / "qdrant"))
 model = None
 VECTOR_SIZE = 384
@@ -69,11 +75,17 @@ status = {
     "requests": 0,
     "request_errors": 0,
     "json_retries": 0,
+    "worker_count": WORKER_COUNT,
+    "gateway_concurrency": None,
+    "in_progress": 0,
+    "current_songs": [],
 }
 gate = threading.Lock()
+inflight_songs = {}
 projection_lock = threading.Lock()
 projection_key = None
 projection_cache = []
+gateway_ready = False
 app = FastAPI(title="Yubal Song Atlas")
 
 
@@ -83,6 +95,40 @@ class GeminiRequestPaused(Exception):
 
 class GeminiTemporaryFailure(Exception):
     """A transient gateway or upstream failure that should be retried later."""
+
+
+async def ensure_gateway_concurrency():
+    global gateway_ready
+    if gateway_ready:
+        return
+    if not GEMINI_ADMIN_TOKEN:
+        raise GeminiRequestPaused("Gateway admin token is missing; check the ignored .env file.")
+    try:
+        async with httpx.AsyncClient(timeout=15) as session:
+            headers = {"Authorization": f"Bearer {GEMINI_ADMIN_TOKEN}"}
+            response = await session.get(f"{GEMINI_API_BASE_URL.removesuffix('/v1')}/admin/api/config", headers=headers)
+            if response.status_code in {401, 403}:
+                raise GeminiRequestPaused("Gateway admin credentials were rejected; check the ignored .env file.")
+            response.raise_for_status()
+            config = response.json()["config"]
+            current = int(config.get("per_ip_concurrent", WORKER_COUNT))
+            if current > 0 and current < WORKER_COUNT:
+                config["per_ip_concurrent"] = WORKER_COUNT
+                response = await session.put(
+                    f"{GEMINI_API_BASE_URL.removesuffix('/v1')}/admin/api/config",
+                    headers={**headers, "Content-Type": "application/json"},
+                    json=config,
+                )
+                if response.status_code in {401, 403}:
+                    raise GeminiRequestPaused("Gateway admin credentials were rejected; check the ignored .env file.")
+                response.raise_for_status()
+                config = response.json().get("config", config)
+            status["gateway_concurrency"] = config.get("per_ip_concurrent")
+            gateway_ready = True
+    except GeminiRequestPaused:
+        raise
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise GeminiTemporaryFailure("Could not read or update gateway concurrency settings.") from exc
 
 
 def pause_worker(message):
@@ -113,9 +159,11 @@ def defer_track(path, title, artist, exc):
     save_retry_state()
     safe_reason = f"Temporary failure ({type(exc).__name__})"
     status.update(
-        state="retrying",
+        state="running" if inflight_songs else "retrying",
         message=f"{safe_reason}; retry scheduled in {delay}s",
-        current_song=f"{title} — {artist}",
+        current_song="; ".join(inflight_songs.values()) or f"{title} — {artist}",
+        current_songs=list(inflight_songs.values()),
+        in_progress=len(inflight_songs),
         last_error=safe_reason,
         retrying=len(retry_state),
         next_retry_at=datetime.fromtimestamp(retry_at, timezone.utc).isoformat(),
@@ -308,81 +356,147 @@ async def analyse(path, title, artist):
     return True
 
 
+async def process_song(track):
+    path, title, artist = track
+    key = str(path)
+    try:
+        succeeded = await analyse(path, title, artist)
+        retry_state.pop(key, None)
+        save_retry_state()
+        if succeeded:
+            status["last_success_at"] = datetime.now(timezone.utc).isoformat()
+    except asyncio.CancelledError:
+        raise
+    except GeminiRequestPaused as exc:
+        pause_worker(str(exc))
+    except Exception as exc:
+        defer_track(path, title, artist, exc)
+    finally:
+        inflight_songs.pop(key, None)
+        status.update(
+            in_progress=len(inflight_songs),
+            current_songs=list(inflight_songs.values()),
+            current_song="; ".join(inflight_songs.values()),
+            retrying=len(retry_state),
+        )
+
+
 async def worker():
+    active = {}
+    next_scan = 0.0
     while True:
         if paused:
+            for task in active:
+                task.cancel()
+            if active:
+                await asyncio.gather(*active, return_exceptions=True)
+                active.clear()
             await asyncio.sleep(4)
             continue
-        try:
-            setup_collection()
-            status.update(state="scanning", message="Scanning the read-only music library", current_song="")
-            audio_paths = await asyncio.to_thread(scan_audio_paths)
-            known = await asyncio.to_thread(existing_ids)
-            points = await asyncio.to_thread(scroll_all, with_payload=False, with_vectors=False)
-            candidate_paths = [path for path in audio_paths if str(path) not in known and str(path) not in failed_paths]
-            pending_tracks = await asyncio.to_thread(lambda: list(read_tracks(candidate_paths)))
-            status.update(
-                analysed=len(points),
-                pending=len(pending_tracks),
-                total=len(audio_paths),
-                failed=len(failed_paths),
-                retrying=len(retry_state),
-            )
-            if not pending_tracks:
-                status.update(
-                    state="idle",
-                    message=("No supported audio files found under the music mount" if not audio_paths else
-                             f"All songs analysed; {len(failed_paths)} need review." if failed_paths else
-                             "All current songs are analysed"),
-                    current_song="",
-                    next_retry_at=None,
-                )
-                await asyncio.sleep(60)
-                continue
 
-            now = time.time()
-            eligible = [
-                track for track in pending_tracks
-                if float(retry_state.get(str(track[0]), {}).get("retry_at", 0)) <= now
-            ]
-            if not eligible:
-                next_retry = min(float(retry_state[str(track[0])]["retry_at"]) for track in pending_tracks)
-                wait = max(1, int(next_retry - now))
-                status.update(
-                    state="retrying",
-                    message=f"Waiting to retry {len(pending_tracks)} song(s); next attempt in {wait}s",
-                    current_song="",
-                    next_retry_at=datetime.fromtimestamp(next_retry, timezone.utc).isoformat(),
-                )
-                await asyncio.sleep(min(wait, 30))
-                continue
-
-            path, title, artist = eligible[0]
-            status.update(
-                state="running",
-                message=f"Analysing {title}",
-                current_song=f"{title} — {artist}",
-                next_retry_at=None,
-                last_error="",
-            )
+        finished = [task for task in active if task.done()]
+        for task in finished:
+            active.pop(task, None)
             try:
-                succeeded = await analyse(path, title, artist)
-                retry_state.pop(str(path), None)
+                task.result()
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                log.exception("Song worker ended unexpectedly (%s)", type(exc).__name__)
+
+        now = time.time()
+        if now >= next_scan or finished:
+            try:
+                await ensure_gateway_concurrency()
+                setup_collection()
+                status.update(state="scanning", message="Checking the read-only music library")
+                audio_paths = await asyncio.to_thread(scan_audio_paths)
+                known = await asyncio.to_thread(existing_ids)
+                points = await asyncio.to_thread(scroll_all, with_payload=False, with_vectors=False)
+                path_keys = {str(path) for path in audio_paths}
+                for key in list(retry_state):
+                    if key in known or key not in path_keys or key in failed_paths:
+                        retry_state.pop(key, None)
                 save_retry_state()
+                pending_paths = [
+                    path for path in audio_paths
+                    if str(path) not in known and str(path) not in failed_paths
+                ]
+                candidate_paths = [path for path in pending_paths if str(path) not in inflight_songs]
+                pending_tracks = await asyncio.to_thread(lambda: list(read_tracks(candidate_paths)))
+                now = time.time()
                 status.update(
-                    current_song="",
+                    analysed=len(points),
+                    pending=len(pending_paths),
+                    total=len(audio_paths),
+                    failed=len(failed_paths),
                     retrying=len(retry_state),
-                    last_success_at=datetime.now(timezone.utc).isoformat() if succeeded else status.get("last_success_at"),
+                    in_progress=len(inflight_songs),
+                    current_songs=list(inflight_songs.values()),
+                    current_song="; ".join(inflight_songs.values()),
                 )
+
+                available = max(0, WORKER_COUNT - len(active))
+                eligible = [
+                    track for track in pending_tracks
+                    if float(retry_state.get(str(track[0]), {}).get("retry_at", 0)) <= now
+                ]
+                for track in eligible[:available]:
+                    path, title, artist = track
+                    inflight_songs[str(path)] = f"{title} — {artist}"
+                    task = asyncio.create_task(process_song(track))
+                    active[task] = str(path)
+
+                if active:
+                    status.update(
+                        state="running",
+                        message=f"Analysing {len(active)} song(s) with {WORKER_COUNT} worker(s)",
+                        in_progress=len(inflight_songs),
+                        current_songs=list(inflight_songs.values()),
+                        current_song="; ".join(inflight_songs.values()),
+                        next_retry_at=None,
+                        last_error="",
+                    )
+                elif not pending_paths:
+                    status.update(
+                        state="idle",
+                        message=("No supported audio files found under the music mount" if not audio_paths else
+                                 f"All songs analysed; {len(failed_paths)} need review." if failed_paths else
+                                 "All current songs are analysed"),
+                        current_song="",
+                        current_songs=[],
+                        in_progress=0,
+                        next_retry_at=None,
+                    )
+                else:
+                    retry_times = [
+                        float(retry_state[str(track[0])]["retry_at"])
+                        for track in pending_tracks
+                        if str(track[0]) in retry_state
+                    ]
+                    next_retry = min(retry_times) if retry_times else now + DISCOVERY_INTERVAL_SECONDS
+                    wait = max(1, int(next_retry - now))
+                    status.update(
+                        state="retrying",
+                        message=f"Waiting to retry {len(pending_paths)} song(s); checking again in {min(wait, DISCOVERY_INTERVAL_SECONDS)}s",
+                        current_song="",
+                        current_songs=[],
+                        in_progress=0,
+                        next_retry_at=datetime.fromtimestamp(next_retry, timezone.utc).isoformat() if retry_times else None,
+                    )
+                next_scan = now + DISCOVERY_INTERVAL_SECONDS
             except GeminiRequestPaused as exc:
                 pause_worker(str(exc))
             except Exception as exc:
-                defer_track(path, title, artist, exc)
-        except Exception as exc:
-            safe_reason = f"Worker operation failed ({type(exc).__name__})"
-            status.update(state="retrying", message=f"{safe_reason}; retrying in 30s", last_error=safe_reason)
-            log.exception("Atlas worker operation failed (%s); retrying", type(exc).__name__)
-            await asyncio.sleep(30)
+                safe_reason = f"Worker scan failed ({type(exc).__name__})"
+                status.update(state="retrying", message=f"{safe_reason}; retrying in 30s", last_error=safe_reason)
+                log.exception("Atlas scan failed (%s); retrying", type(exc).__name__)
+                next_scan = time.time() + DISCOVERY_INTERVAL_SECONDS
+
+        if active:
+            await asyncio.wait(set(active), timeout=1, return_when=asyncio.FIRST_COMPLETED)
+        else:
+            await asyncio.sleep(max(1, min(DISCOVERY_INTERVAL_SECONDS, next_scan - time.time())))
 
 
 @app.on_event("startup")

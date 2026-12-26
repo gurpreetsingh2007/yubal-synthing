@@ -129,8 +129,10 @@ services:
       MUSIC_ROOT: /music
       ATLAS_STATE: /state
       ATLAS_EMBEDDING_THREADS: ${ATLAS_EMBEDDING_THREADS:-2}
+      ATLAS_WORKERS: ${ATLAS_WORKERS:-2}
       GEMINI_API_BASE_URL: http://gemini-web2api:8083/v1
       GEMINI_API_KEY: ${GEMINI_WEB2API_API_KEY:?Set GEMINI_WEB2API_API_KEY in the ignored .env file}
+      GEMINI_ADMIN_TOKEN: ${GEMINI_WEB2API_ADMIN_TOKEN:?Set GEMINI_WEB2API_ADMIN_TOKEN in the ignored .env file}
       GEMINI_MODEL: gemini-3.5-flash-lite
     volumes:
       - /yubalData:/music:ro
