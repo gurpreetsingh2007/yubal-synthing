@@ -15,7 +15,6 @@ from fastapi import FastAPI, HTTPException
 from mutagen import File as MutagenFile
 from qdrant_client import QdrantClient, models
 from fastembed import TextEmbedding
-from umap import UMAP
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 log = logging.getLogger("song-atlas")
@@ -39,7 +38,7 @@ except (OSError, ValueError, AttributeError):
 paused = bool(pause_message)
 status = {
     "state": "paused" if paused else "starting",
-    "message": pause_message or "Loading local multilingual model",
+    "message": pause_message or "Starting song scan",
     "analysed": 0,
     "pending": 0,
 }
@@ -70,12 +69,15 @@ def pause_worker(message):
 def get_model():
     global model
     if model is None:
-        model = TextEmbedding(model_name=MODEL_NAME)
+        model = TextEmbedding(
+            model_name=MODEL_NAME,
+            cache_dir=str(STATE / "fastembed"),
+            threads=max(1, int(os.getenv("ATLAS_EMBEDDING_THREADS", "2"))),
+        )
     return model
 
 
 def setup_collection():
-    get_model()
     if not client.collection_exists(COLLECTION):
         client.create_collection(
             COLLECTION,
@@ -296,6 +298,8 @@ def atlas():
             projection_key = key
             return {"points": projection_cache, "status": current_status, "umap_ready": False}
         vectors = np.array([record.vector for record in records])
+        from umap import UMAP
+
         coordinates = UMAP(
             n_components=3,
             n_neighbors=min(15, len(records) - 1),
