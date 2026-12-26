@@ -42,9 +42,12 @@ categories_normalized = False
 model = None
 VECTOR_SIZE = 384
 try:
-    pause_message = json.loads(PAUSE_STATE_FILE.read_text()).get("message", "") if PAUSE_STATE_FILE.exists() else ""
-except (OSError, ValueError, AttributeError):
+    pause_data = json.loads(PAUSE_STATE_FILE.read_text()) if PAUSE_STATE_FILE.exists() else {}
+    pause_message = pause_data.get("message", "")
+    resume_at = float(pause_data["resume_at"]) if pause_data.get("resume_at") else None
+except (OSError, TypeError, ValueError, AttributeError):
     pause_message = ""
+    resume_at = None
 paused = bool(pause_message)
 try:
     failed_paths = set(json.loads(FAILED_PATHS_FILE.read_text())) if FAILED_PATHS_FILE.exists() else set()
@@ -80,6 +83,7 @@ status = {
     "gateway_concurrency": None,
     "in_progress": 0,
     "current_songs": [],
+    "resume_at": resume_at,
 }
 gate = threading.Lock()
 inflight_songs = {}
@@ -92,6 +96,10 @@ app = FastAPI(title="Yubal Song Atlas")
 
 class GeminiRequestPaused(Exception):
     """The gateway or Gemini requires human attention or has limited requests."""
+
+
+class GeminiRateLimited(GeminiRequestPaused):
+    """A usage limit should cool down before the worker retries automatically."""
 
 
 class GeminiTemporaryFailure(Exception):
@@ -132,12 +140,17 @@ async def ensure_gateway_concurrency():
         raise GeminiTemporaryFailure("Could not read or update gateway concurrency settings.") from exc
 
 
-def pause_worker(message):
-    global paused
+def pause_worker(message, auto_resume_after=None):
+    global paused, resume_at
     paused = True
-    status.update(state="paused", message=message)
+    resume_at = time.time() + auto_resume_after if auto_resume_after else None
+    status.update(
+        state="paused",
+        message=message,
+        resume_at=datetime.fromtimestamp(resume_at, timezone.utc).isoformat() if resume_at else None,
+    )
     temporary = PAUSE_STATE_FILE.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"message": message}))
+    temporary.write_text(json.dumps({"message": message, "resume_at": resume_at}))
     temporary.replace(PAUSE_STATE_FILE)
 
 
@@ -330,7 +343,7 @@ async def ask(prompt: str) -> str:
         error_text = response.text[:4096].lower() if response.status_code >= 400 else ""
         if response.status_code == 429:
             status["request_errors"] += 1
-            raise GeminiRequestPaused("Gemini or its gateway returned a rate or usage limit; analysis is paused.")
+            raise GeminiRateLimited("Gemini or its gateway returned a rate or usage limit; analysis will retry after a five-minute cooldown.")
         if response.status_code in {301, 302, 303, 307, 308} or any(
             term in error_text for term in ("captcha", "verify you are", "accounts.google.com", "sorry/index", "sign in")
         ):
@@ -356,8 +369,11 @@ async def ask(prompt: str) -> str:
             raise ValueError("Gemini gateway response did not contain a chat answer") from exc
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("Gemini returned an empty answer")
-        if any(term in answer.lower() for term in ("sign in to continue", "verify you are", "captcha", "usage limit", "daily limit", "too many requests")):
-            raise GeminiRequestPaused("Gemini asked for sign-in or verification, or reported a usage limit; analysis is paused.")
+        answer_lower = answer.lower()
+        if any(term in answer_lower for term in ("usage limit", "daily limit", "too many requests")):
+            raise GeminiRateLimited("Gemini reported a rate or usage limit; analysis will retry after a five-minute cooldown.")
+        if any(term in answer_lower for term in ("sign in to continue", "verify you are", "captcha")):
+            raise GeminiRequestPaused("Gemini requested sign-in or human verification; analysis is paused for attention.")
         return answer.strip()
     raise GeminiTemporaryFailure("The gateway request failed after transient retries.")
 
@@ -435,6 +451,8 @@ async def process_song(track):
             status["last_success_at"] = datetime.now(timezone.utc).isoformat()
     except asyncio.CancelledError:
         raise
+    except GeminiRateLimited as exc:
+        pause_worker(str(exc), auto_resume_after=300)
     except GeminiRequestPaused as exc:
         pause_worker(str(exc))
     except Exception as exc:
@@ -454,6 +472,10 @@ async def worker():
     next_scan = 0.0
     while True:
         if paused:
+            if resume_at is not None and time.time() >= resume_at:
+                resume()
+                status.update(message="Cooldown ended; retrying pending songs automatically")
+                continue
             for task in active:
                 task.cancel()
             if active:
@@ -583,11 +605,12 @@ def status_route():
 
 @app.post("/resume")
 def resume():
-    global paused
+    global paused, resume_at
     with gate:
         paused = False
+        resume_at = None
         PAUSE_STATE_FILE.unlink(missing_ok=True)
-        status.update(state="scanning", message="Resumed; scanning the music library")
+        status.update(state="scanning", message="Resumed; scanning the music library", resume_at=None)
     return {"ok": True}
 
 

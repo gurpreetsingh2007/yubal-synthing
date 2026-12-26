@@ -37,6 +37,7 @@ export type AtlasStatus = {
   gateway_concurrency?: number | null;
   in_progress?: number;
   current_songs?: string[];
+  resume_at?: string | null;
 };
 
 export type AtlasData = { points: AtlasSong[]; umap_ready: boolean; status: AtlasStatus };
