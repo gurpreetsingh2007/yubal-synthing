@@ -111,15 +111,9 @@ services:
     image: alpine:3.22
     restart: "no"
     entrypoint: ["/bin/sh", "-c"]
-    command:
-      - >-
-        if [ -z "$$(ls -A /data 2>/dev/null)" ] && [ -n "$$(ls -A /legacy 2>/dev/null)" ]; then
-          cp -a /legacy/. /data/;
-        fi;
-        chown -R 65532:65532 /data
+    command: ["chown -R 65532:65532 /data"]
     volumes:
       - ./gemini-web2api-data:/data
-      - gemini-web2api-data:/legacy:ro
 
   song-atlas:
     build: ./song-atlas
@@ -162,7 +156,3 @@ networks:
   netbird-egress:
     external: true
     name: netbird-egress
-
-volumes:
-  # Read-only migration source; active gateway data lives in ./gemini-web2api-data.
-  gemini-web2api-data:

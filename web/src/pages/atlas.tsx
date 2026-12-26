@@ -3,14 +3,49 @@ import { Button, Input } from "@heroui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 
 type ColorBy = "genre" | "mood" | "language";
-const color = (value: string, categories: string[]) => {
-  const index = categories.indexOf(value);
-  if (index < 0) return "#7c3aed";
-  const hue = (index * 360) / Math.max(categories.length, 1);
-  return `hsl(${hue} 76% 57%)`;
-};
+function categoryPalette(count: number) {
+  const candidates: Array<{ value: string; rgb: number[] }> = [];
+  for (let hue = 0; hue < 360; hue += 10) {
+    for (const saturation of [76, 92]) {
+      for (const lightness of [48, 58, 68]) {
+        const chroma = (1 - Math.abs((2 * lightness) / 100 - 1)) * (saturation / 100);
+        const section = hue / 60;
+        const secondary = chroma * (1 - Math.abs((section % 2) - 1));
+        const channels = section < 1 ? [chroma, secondary, 0]
+          : section < 2 ? [secondary, chroma, 0]
+            : section < 3 ? [0, chroma, secondary]
+              : section < 4 ? [0, secondary, chroma]
+                : section < 5 ? [secondary, 0, chroma]
+                  : [chroma, 0, secondary];
+        const offset = lightness / 100 - chroma / 2;
+        const rgb = channels.map((channel) => Math.round((channel + offset) * 255));
+        const hex = `#${rgb.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+        candidates.push({ value: hex, rgb });
+      }
+    }
+  }
 
-function AtlasCanvas({ points, categories, colorBy, focusId, onPick }: { points: AtlasSong[]; categories: string[]; colorBy: ColorBy; focusId: string | null; onPick: (song: AtlasSong) => void }) {
+  const palette: Array<{ value: string; rgb: number[] }> = [];
+  const distance = (left: number[], right: number[]) => left.reduce((sum, channel, index) => sum + (channel - (right[index] ?? 0)) ** 2, 0);
+  while (palette.length < Math.min(count, candidates.length)) {
+    const next = candidates.reduce((best, candidate) => {
+      const nearest = palette.length
+        ? Math.min(...palette.map((chosen) => distance(candidate.rgb, chosen.rgb)))
+        : candidate.rgb.reduce((sum, channel) => sum + channel, 0);
+      const bestDistance = palette.length
+        ? Math.min(...palette.map((chosen) => distance(best.rgb, chosen.rgb)))
+        : best.rgb.reduce((sum, channel) => sum + channel, 0);
+      return nearest > bestDistance ? candidate : best;
+    }, candidates.find((candidate) => !palette.includes(candidate))!);
+    palette.push(next);
+    candidates.splice(candidates.indexOf(next), 1);
+  }
+  return palette.map(({ value }) => value);
+}
+
+const color = (value: string, categories: string[], palette: string[]) => palette[categories.indexOf(value)] ?? "#7c3aed";
+
+function AtlasCanvas({ points, categories, palette, colorBy, focusId, onPick }: { points: AtlasSong[]; categories: string[]; palette: string[]; colorBy: ColorBy; focusId: string | null; onPick: (song: AtlasSong) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const redraw = useRef<() => void>(() => undefined);
   const projected = useRef<Array<{ song: AtlasSong; x: number; y: number; r: number }>>([]);
@@ -47,7 +82,7 @@ function AtlasCanvas({ points, categories, colorBy, focusId, onPick }: { points:
       for (const point of projected.current) {
         context.beginPath();
         context.arc(point.x, point.y, point.r, 0, Math.PI * 2);
-        context.fillStyle = color(point.song[colorBy], categories);
+        context.fillStyle = color(point.song[colorBy], categories, palette);
         context.globalAlpha = 0.88;
         context.fill();
       }
@@ -58,7 +93,7 @@ function AtlasCanvas({ points, categories, colorBy, focusId, onPick }: { points:
     const observer = new ResizeObserver(draw);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [points, colorBy, categories]);
+  }, [points, colorBy, categories, palette]);
 
   useEffect(() => {
     if (!focusId || !canvas.current) return;
@@ -170,6 +205,7 @@ export function AtlasPage() {
 
   const points = useMemo(() => (data?.points ?? []).filter((point) => `${point.title} ${point.artist} ${point.genre} ${point.mood}`.toLowerCase().includes(query.toLowerCase())), [data, query]);
   const categories = useMemo(() => [...new Set((data?.points ?? []).map((point) => point[colorBy]))].sort(), [data, colorBy]);
+  const palette = useMemo(() => categoryPalette(categories.length), [categories.length]);
   const visibleCategories = useMemo(() => [...new Set(points.map((point) => point[colorBy]))].sort(), [points, colorBy]);
   const status = data?.status;
   const total = status?.total ?? ((status?.analysed ?? 0) + (status?.pending ?? 0) + (status?.failed ?? 0));
@@ -228,7 +264,7 @@ export function AtlasPage() {
     </div>
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="relative min-w-0">
-        <AtlasCanvas points={points} categories={categories} colorBy={colorBy} focusId={selected?.id ?? null} onPick={pick} />
+        <AtlasCanvas points={points} categories={categories} palette={palette} colorBy={colorBy} focusId={selected?.id ?? null} onPick={pick} />
         {data && !data.umap_ready && <div className="text-muted pointer-events-none absolute inset-x-3 bottom-3 text-center text-xs">A spatial layout appears after four songs have been analysed.</div>}
       </div>
       <aside className="border-separator bg-background rounded-xl border p-3">
@@ -243,7 +279,7 @@ export function AtlasPage() {
       </aside>
     </div>
     <div className="flex flex-wrap gap-x-4 gap-y-2">
-      {visibleCategories.map((category) => <span key={category} className="inline-flex items-center gap-1.5 text-xs"><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color(category, categories) }} />{category}</span>)}
+      {visibleCategories.map((category) => <span key={category} className="inline-flex items-center gap-1.5 text-xs"><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color(category, categories, palette) }} />{category}</span>)}
     </div>
     {selected && <div className="border-separator bg-background rounded-xl border p-5">
       <button className="float-right text-muted" onClick={() => setSelected(null)} aria-label="Close song details">Close</button>
