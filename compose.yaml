@@ -39,7 +39,6 @@ services:
       - 8000
     networks:
       netbird-egress:
-        ipv4_address: ${NB_IPCHECK_IP:-172.31.0.4}
         gw_priority: 100
     depends_on:
       song-atlas:
@@ -87,7 +86,15 @@ services:
     volumes:
       - gemini-web2api-data:/data
       - ./song-atlas/gateway-config:/app/configs:ro
-    command: ["--config", "/app/configs/config.json", "--db", "/data/gemini.db", "--port", "8083"]
+    command:
+      [
+        "--config",
+        "/app/configs/config.json",
+        "--db",
+        "/data/gemini.db",
+        "--port",
+        "8083",
+      ]
     networks:
       netbird-egress:
         gw_priority: 100
