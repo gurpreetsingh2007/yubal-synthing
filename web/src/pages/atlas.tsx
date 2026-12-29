@@ -247,6 +247,8 @@ export function AtlasPage() {
         {status.last_success_at && <span>Last completed: {new Date(status.last_success_at).toLocaleString()}</span>}
         {status.next_retry_at && <span>Next retry: {new Date(status.next_retry_at).toLocaleTimeString()}</span>}
         {status.resume_at && <span>Automatic retry: {new Date(status.resume_at).toLocaleTimeString()}</span>}
+        <span>Opus files tagged: {status.opus_tagged ?? 0}</span>
+        {(status.opus_tag_errors ?? 0) > 0 && <span className="text-amber-300">Tag write issues: {status.opus_tag_errors}</span>}
         {status.last_error && <span className="text-amber-300">Last issue: {status.last_error}</span>}
       </div>
     </div>}

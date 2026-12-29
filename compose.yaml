@@ -129,7 +129,7 @@ services:
       GEMINI_ADMIN_TOKEN: ${GEMINI_WEB2API_ADMIN_TOKEN:?Set GEMINI_WEB2API_ADMIN_TOKEN in the ignored .env file}
       GEMINI_MODEL: gemini-3.5-flash-lite
     volumes:
-      - /yubalData:/music:ro
+      - /yubalData:/music
       - ./song-atlas-state:/state
     expose:
       - 8766

@@ -38,6 +38,8 @@ export type AtlasStatus = {
   in_progress?: number;
   current_songs?: string[];
   resume_at?: string | null;
+  opus_tagged?: number;
+  opus_tag_errors?: number;
 };
 
 export type AtlasData = { points: AtlasSong[]; umap_ready: boolean; status: AtlasStatus };

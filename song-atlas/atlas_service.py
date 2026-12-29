@@ -15,6 +15,7 @@ import httpx
 import numpy as np
 from fastapi import FastAPI, HTTPException
 from mutagen import File as MutagenFile
+from mutagen.oggopus import OggOpus
 from qdrant_client import QdrantClient, models
 from fastembed import TextEmbedding
 
@@ -41,6 +42,7 @@ client = QdrantClient(path=str(STATE / "qdrant"))
 categories_normalized = False
 model = None
 VECTOR_SIZE = 384
+OPUS_TAG_VERSION = 1
 try:
     pause_data = json.loads(PAUSE_STATE_FILE.read_text()) if PAUSE_STATE_FILE.exists() else {}
     pause_message = pause_data.get("message", "")
@@ -84,6 +86,8 @@ status = {
     "in_progress": 0,
     "current_songs": [],
     "resume_at": resume_at,
+    "opus_tagged": 0,
+    "opus_tag_errors": 0,
 }
 gate = threading.Lock()
 inflight_songs = {}
@@ -206,6 +210,7 @@ def setup_collection():
     if not categories_normalized:
         normalize_stored_categories()
         categories_normalized = True
+    sync_pending_opus_tags()
 
 
 def category_key(value):
@@ -269,6 +274,73 @@ def normalize_stored_categories():
         }
         if updates:
             client.set_payload(COLLECTION, payload=updates, points=[point.id])
+
+
+def append_comment(tags, key, value):
+    existing = tags.get(key, [])
+    if isinstance(existing, str):
+        existing = [existing]
+    values = [str(item) for item in existing]
+    if value.strip().casefold() not in {item.strip().casefold() for item in values}:
+        values.append(value)
+    tags[key] = values
+
+
+def write_opus_tags(path, info):
+    """Add atlas Vorbis comments in-place without changing the Opus audio stream."""
+    if Path(path).suffix.lower() != ".opus":
+        return False
+    audio = OggOpus(str(path))
+    if audio.tags is None:
+        audio.add_tags()
+    tags = audio.tags
+    genre = str(info["genre"])
+    mood = str(info["mood"])
+    language = str(info["language"])
+    description = str(info["description"])
+    for key, value in (("GENRE", genre), ("MOOD", mood), ("LANGUAGE", language), ("DESCRIPTION", description), ("COMMENT", description)):
+        append_comment(tags, key, value)
+    for theme in info["themes"]:
+        append_comment(tags, "THEME", str(theme))
+    tags["ATLAS_GENRE"] = [genre]
+    tags["ATLAS_MOOD"] = [mood]
+    tags["ATLAS_LANGUAGE"] = [language]
+    tags["ATLAS_ENERGY"] = [str(info["energy"])]
+    tags["ATLAS_THEME"] = [str(theme) for theme in info["themes"]]
+    tags["ATLAS_DESCRIPTION"] = [description]
+    tags["ATLAS_TAG_VERSION"] = [str(OPUS_TAG_VERSION)]
+    audio.save()
+    return True
+
+
+def sync_pending_opus_tags():
+    """Backfill existing Qdrant analyses into Opus files, retrying failures next scan."""
+    if not client.collection_exists(COLLECTION):
+        return
+    tagged = 0
+    errors = 0
+    for point in scroll_all(with_payload=True, with_vectors=False):
+        payload = point.payload or {}
+        path = payload.get("path")
+        if not isinstance(path, str) or Path(path).suffix.lower() != ".opus":
+            continue
+        if str(payload.get("_atlas_opus_tags_version", "")) == str(OPUS_TAG_VERSION):
+            tagged += 1
+            continue
+        try:
+            info = {field: payload[field] for field in ("genre", "mood", "language", "energy", "themes", "description")}
+            write_opus_tags(path, info)
+            client.set_payload(
+                COLLECTION,
+                payload={"_atlas_opus_tags_version": OPUS_TAG_VERSION},
+                points=[point.id],
+            )
+            tagged += 1
+        except Exception as exc:
+            errors += 1
+            log.warning("Could not write atlas comments to an Opus file (%s)", type(exc).__name__)
+    status["opus_tagged"] = tagged
+    status["opus_tag_errors"] = errors
 
 
 def scroll_all(*, with_payload, with_vectors):
@@ -426,6 +498,9 @@ async def analyse(path, title, artist):
             log.info("Gemini JSON validation retry %s of 2", attempt + 1)
     if info is None:
         return False
+    is_opus = Path(path).suffix.lower() == ".opus"
+    if is_opus:
+        await asyncio.to_thread(write_opus_tags, path, info)
     embedding_text = (
         f"Title: {title}. Artist: {artist}. Genre: {info['genre']}. Mood: {info['mood']}. "
         f"Language: {info['language']}. Themes: {', '.join(info['themes'])}. Description: {info['description']}"
@@ -434,7 +509,13 @@ async def analyse(path, title, artist):
     point = models.PointStruct(
         id=str(uuid.uuid5(uuid.NAMESPACE_URL, str(path))),
         vector=vector,
-        payload={"title": title, "artist": artist, "path": str(path), **info},
+        payload={
+            "title": title,
+            "artist": artist,
+            "path": str(path),
+            **info,
+            **({"_atlas_opus_tags_version": OPUS_TAG_VERSION} if is_opus else {}),
+        },
     )
     await asyncio.to_thread(client.upsert, COLLECTION, [point])
     return True
@@ -449,6 +530,8 @@ async def process_song(track):
         save_retry_state()
         if succeeded:
             status["last_success_at"] = datetime.now(timezone.utc).isoformat()
+            if Path(path).suffix.lower() == ".opus":
+                status["opus_tagged"] += 1
     except asyncio.CancelledError:
         raise
     except GeminiRateLimited as exc:
@@ -499,7 +582,7 @@ async def worker():
             try:
                 await ensure_gateway_concurrency()
                 setup_collection()
-                status.update(state="scanning", message="Checking the read-only music library")
+                status.update(state="scanning", message="Checking the music library")
                 audio_paths = await asyncio.to_thread(scan_audio_paths)
                 known = await asyncio.to_thread(existing_ids)
                 points = await asyncio.to_thread(scroll_all, with_payload=False, with_vectors=False)
