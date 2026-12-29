@@ -99,6 +99,7 @@ services:
     networks:
       netbird-egress:
         gw_priority: 100
+        ipv4_address: 172.31.0.5
     depends_on:
       gemini-web2api-state-init:
         condition: service_completed_successfully
@@ -135,7 +136,9 @@ services:
     expose:
       - 8766
     networks:
-      - netbird-egress
+      netbird-egress:
+        gw_priority: 100
+        ipv4_address: 172.31.0.6
     depends_on:
       gemini-web2api:
         condition: service_healthy
