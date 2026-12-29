@@ -40,6 +40,7 @@ services:
     networks:
       netbird-egress:
         gw_priority: 100
+        ipv4_address: 172.31.0.4
     depends_on:
       song-atlas:
         condition: service_started
