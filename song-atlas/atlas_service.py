@@ -42,7 +42,7 @@ client = QdrantClient(path=str(STATE / "qdrant"))
 categories_normalized = False
 model = None
 VECTOR_SIZE = 384
-OPUS_TAG_VERSION = 1
+OPUS_TAG_VERSION = 2
 try:
     pause_data = json.loads(PAUSE_STATE_FILE.read_text()) if PAUSE_STATE_FILE.exists() else {}
     pause_message = pause_data.get("message", "")
@@ -302,13 +302,18 @@ def write_opus_tags(path, info):
         append_comment(tags, key, value)
     for theme in info["themes"]:
         append_comment(tags, "THEME", str(theme))
-    tags["ATLAS_GENRE"] = [genre]
-    tags["ATLAS_MOOD"] = [mood]
-    tags["ATLAS_LANGUAGE"] = [language]
-    tags["ATLAS_ENERGY"] = [str(info["energy"])]
-    tags["ATLAS_THEME"] = [str(theme) for theme in info["themes"]]
-    tags["ATLAS_DESCRIPTION"] = [description]
-    tags["ATLAS_TAG_VERSION"] = [str(OPUS_TAG_VERSION)]
+    obsolete_keys = {
+        "ATLAS_GENRE",
+        "ATLAS_MOOD",
+        "ATLAS_LANGUAGE",
+        "ATLAS_ENERGY",
+        "ATLAS_THEME",
+        "ATLAS_DESCRIPTION",
+        "ATLAS_TAG_VERSION",
+    }
+    for key in list(tags.keys()):
+        if str(key).upper() in obsolete_keys:
+            del tags[key]
     audio.save()
     return True
 
